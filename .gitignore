@@ -9,6 +9,7 @@
 
 # 生成产物与缓存
 media-out/
+.acl-recovery/
 __pycache__/
 *.pyc
 node_modules/

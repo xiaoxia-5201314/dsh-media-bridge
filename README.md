@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/xiaoxia-5201314/dsh-media-bridge/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaoxia-5201314/dsh-media-bridge/actions/workflows/ci.yml)
 
-DeepSeek Harness（DSH）配置型插件：给智能体 8 个媒体工具——转写、语音合成、生图、生视频、造音色，
+DeepSeek Harness（DSH）配置型插件：给智能体 9 个媒体工具——转写、语音合成、生图、生视频、造音色、查音色，
 以及配置与诊断。**每次调用只打一个上游**，失败返回结构化错误码，由调用方决定重试还是换家。
 
 > **用前必读**
@@ -18,7 +18,7 @@ GitHub 来源的插件一样：
 1. 把仓库放到 DSH 能读到的目录：`git clone https://github.com/xiaoxia-5201314/dsh-media-bridge.git ~/dsh-media-bridge`
 2. 在该 profile 的依赖里加一行 `github:xiaoxia-5201314/dsh-media-bridge`（本地开发也可用
    `link:/绝对/路径`），然后启用。插件会自动注册两行：
-   - `media-bridge-mcp`：stdio 启动 `server/media_bridge.py`，暴露 8 个工具；
+   - `media-bridge-mcp`：stdio 启动 `server/media_bridge.py`，暴露 9 个工具；
    - `media-bridge-settings`：设置页 + `media_bridge_settings` 工具。
 3. **必改一处**：`cordis.patch.yml` 里三处路径是按机器写死的——脚本位置、`cwd`、
    `MEDIA_BRIDGE_CHAINS_FILE`。换机器直接覆盖这个文件会让 MCP 行**静默启动失败**
@@ -33,11 +33,12 @@ GitHub 来源的插件一样：
 |---|---|---|
 | `check_config` | 报告每家配置状态与默认顺序，**只回布尔值，永不输出密钥** | 免费 |
 | `transcribe` | 音频→文本；`response_format=verbose_json` 出说话人分离与逐句时间戳，`srt`/`vtt` 落字幕文件 | 按量 |
-| `synthesize` | 文本→语音；可带 `instruction`（方言/情感/语速）、`ssml`、`volume`/`rate`、`hot_fix`、`emotion` | 按量 |
+| `synthesize` | 文本→语音；每次可显式 `provider`+`model`+`voice`（**只传 voice 也会自动选对品牌**，跨品牌/跨族就地拒绝并给建议）；可带 `instruction`（方言/情感/语速）、`ssml`、`volume`/`rate`、`hot_fix`、`emotion` | 按量 |
 | `generate_image` | 文生图；带 `images=[1..16]` 即改走图片编辑（本地文件自动转 data URI） | **不幂等，超时也计费** |
 | `generate_video` | 提交异步任务拿 `job_id` | **不幂等，超时也计费** |
 | `job_status` | 查任务并把成品下载到本地 | 免费查询 |
 | `list_models` | 拉厂商模型目录，看有没有新模型 | 免费 |
+| `list_voices` | 离线查各家全部系统音色（ID+中文名，按品牌/关键词过滤）；千问按模型族标注 | 免费 |
 | `voice_manage` | `create_clone`（样本音频复刻）/ `create_design`（文字描述造音色）/ `list` / `status` / `delete` | **创建与查询免费**，用它合成按目标模型计费 |
 
 ## 设置页（设置 → 插件 → 语音媒体桥）
@@ -69,16 +70,19 @@ GitHub 来源的插件一样：
 - MiniMax 音色复刻**故意没接**：首次使用扣 ¥9.9 解锁费，而小米 `mimo-v2.5-tts-voiceclone` 免费可用。
 - 表现力参数（`instruction`/`ssml`/`emotion`/`hot_fix`）已验证厂商接受且不报错，但**效果未经人工听测**。
 - 单次上限各家不同（如 MiniMax 转写 500 秒 / 50 MB，DeepSeek 120 秒 / 8 MiB），超限在调用前拒绝。
+- DeepSeek 合成按官方规则限 **10,000 计费字符（汉字算 2）**：9,000 个汉字就会在本地被拦下，
+  而不是发出去吃 400；估算价也用官方 5 折价（¥1.5/万计费字符）而不是保守上界。
 
 ## 开发
 
 ```bash
 python -m unittest server.test_tts_variants server.test_budget server.test_v09_controls \
   server.test_single_target_routing server.test_minimax_video server.test_deepseek_asr \
-  server.test_minimax_image server.test_list_models server.test_download_naming test_synthesize_runtime
+  server.test_minimax_image server.test_list_models server.test_download_naming \
+  server.test_voices test_synthesize_runtime
 node --test client.test.cjs host.test.mjs
 ```
 
-108 Python + 26 JS，全部离线（厂商 HTTP 层被 mock），所以 CI 不需要密钥、也不会产生费用。
+127 Python + 26 JS，全部离线（厂商 HTTP 层被 mock），所以 CI 不需要密钥、也不会产生费用。
 
 许可证：**MIT**（见 `LICENSE`）。踩坑与演进记录：`docs/NOTES.md`。

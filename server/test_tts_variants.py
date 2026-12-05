@@ -145,11 +145,15 @@ class TtsVariantTests(unittest.TestCase):
         _, body = self.sent[0]
         self.assertEqual(body["voice_setting"]["voice_id"], "my-cloned-voice-77")
 
-    def test_deepseek_still_maps_unknown_voices_because_its_list_is_closed(self):
-        # DeepSeek documents exactly two voices, so the guard there is honest
-        m.t_synthesize({"text": "hi", "provider": "deepseek", "voice": "nonsense"})
-        _, body = self.sent[0]
-        self.assertEqual(body["voice_id"], "stella")
+    def test_deepseek_refuses_unknown_voices_because_its_list_is_closed(self):
+        # DeepSeek documents exactly two voices. The old behaviour silently answered
+        # stella for anything else, which is the "音色没生效" complaint; now the call
+        # is refused with both real ids named, before any request.
+        with self.assertRaises(m.TargetError) as ctx:
+            m.t_synthesize({"text": "hi", "provider": "deepseek", "voice": "nonsense"})
+        self.assertEqual(ctx.exception.code, "bad_request")
+        self.assertIn("tide", str(ctx.exception))
+        self.assertEqual(self.sent, [])
 
     def test_qwen_families_take_the_route_matching_their_model(self):
         m.t_synthesize({"text": "hi", "provider": "qwen-plan"})

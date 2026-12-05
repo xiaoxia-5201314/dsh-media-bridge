@@ -30,13 +30,13 @@ jobs:
           node --check index.js
           node --check client.js
 
-      - name: python tests (108 cases, all mocked)
+      - name: python tests (127 cases, all mocked)
         run: >
           python -m unittest -v
           server.test_tts_variants server.test_v09_controls server.test_single_target_routing
           server.test_minimax_video server.test_deepseek_asr server.test_minimax_image
           server.test_list_models server.test_download_naming server.test_budget
-          test_synthesize_runtime
+          server.test_voices test_synthesize_runtime
 
       - name: javascript tests (settings page + host plugin)
         run: node --test client.test.cjs host.test.mjs

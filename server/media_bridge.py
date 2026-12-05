@@ -24,7 +24,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
-VERSION = "0.9.2"
+VERSION = "0.9.7"
 ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = Path(os.environ.get("MEDIA_BRIDGE_OUT") or (ROOT / "media-out"))
 
@@ -94,14 +94,6 @@ DEFAULT_CHAINS = {
 
 # MiniMax: 1041 rate limited, 2056 plan usage cap, 2068 model outside plan.
 RETRYABLE_MINIMAX = {1041, 2056, 2068}
-
-MINIMAX_VOICES = (
-    "male-qn-qingse", "female-shaonv", "male-qn-jingying", "female-tianmei",
-    "presenter_male", "presenter_female", "audiobook_male_1", "audiobook_female_1",
-    "Chinese (Mandarin)_Warm_Girl", "Chinese (Mandarin)_Sweet_Lady",
-    "Chinese (Mandarin)_Gentleman", "Chinese (Mandarin)_Lyrical_Voice",
-    "Wise_Woman", "Calm_Woman", "English_expressive_narrator",
-)
 
 _jobs: dict[str, dict] = {}
 
@@ -608,15 +600,259 @@ def asr_deepseek(args: dict) -> dict:
     return out
 
 
+# ---------------------------------------------------------------- voice catalogue
+# A human says "use bingtang" and the agent must deliver both halves of it: the
+# brand whose engine owns that id, and the id verbatim. Ids do not cross brands
+# (a Qwen voice will not enter a MiMo engine, and vice versa), so the server keeps
+# its own copy of the documented system voices. It answers list_voices, resolves a
+# bare voice to the single brand that owns it, and refuses a known voice at the
+# wrong home instead of guessing. Silently rewriting one timbre into another is
+# exactly the "voice never arrives" complaint. Tables mirror the vendors' docs;
+# ids compare case-sensitively (DeepSeek stella and Qwen3 Stella differ by design).
+
+VOICE_FAMILIES = {
+    "minimax": {
+        "label": "MiniMax 语音",
+        "providers": ("minimax-plan", "minimax-payg"),
+        "model": None,
+        "note": "复刻/设计音色不在表内，仍原样发送（官方 ID 即可用；MiniMax 复刻解锁 ¥9.9/个未接入）。",
+        "voices": (
+            ("male-qn-qingse", "青涩青年音色"), ("male-qn-jingying", "精英青年音色"),
+            ("male-qn-badao", "霸道青年音色"), ("male-qn-daxuesheng", "青年大学生音色"),
+            ("female-shaonv", "少女音色"), ("female-yujie", "御姐音色"),
+            ("female-chengshu", "成熟女性音色"), ("female-tianmei", "甜美女性音色"),
+            ("male-qn-qingse-jingpin", "青涩青年 · beta"), ("male-qn-jingying-jingpin", "精英青年 · beta"),
+            ("male-qn-badao-jingpin", "霸道青年 · beta"), ("male-qn-daxuesheng-jingpin", "青年大学生 · beta"),
+            ("female-shaonv-jingpin", "少女 · beta"), ("female-yujie-jingpin", "御姐 · beta"),
+            ("female-chengshu-jingpin", "成熟女性 · beta"), ("female-tianmei-jingpin", "甜美女性 · beta"),
+            ("clever_boy", "聪明男童"), ("cute_boy", "可爱男童"), ("lovely_girl", "萌萌女童"),
+            ("cartoon_pig", "卡通猪小琪"), ("bingjiao_didi", "病娇弟弟"), ("junlang_nanyou", "俊朗男友"),
+            ("chunzhen_xuedi", "纯真学弟"), ("lengdan_xiongzhang", "冷淡学长"), ("badao_shaoye", "霸道少爷"),
+            ("tianxin_xiaoling", "甜心小玲"), ("qiaopi_mengmei", "俏皮萌妹"), ("wumei_yujie", "妩媚御姐"),
+            ("diadia_xuemei", "嗲嗲学妹"), ("danya_xuejie", "淡雅学姐"),
+            ("Chinese (Mandarin)_Reliable_Executive", "沉稳高管"), ("Chinese (Mandarin)_News_Anchor", "新闻女声"),
+            ("Chinese (Mandarin)_Mature_Woman", "傲娇御姐"), ("Chinese (Mandarin)_Unrestrained_Young_Man", "不羁青年"),
+            ("Arrogant_Miss", "嚣张小姐"), ("Robot_Armor", "机械战甲"),
+            ("Chinese (Mandarin)_Kind-hearted_Antie", "热心大婶"), ("Chinese (Mandarin)_HK_Flight_Attendant", "港普空姐"),
+            ("Chinese (Mandarin)_Humorous_Elder", "搞笑大爷"), ("Chinese (Mandarin)_Gentleman", "温润男声"),
+            ("Chinese (Mandarin)_Warm_Bestie", "温暖闺蜜"), ("Chinese (Mandarin)_Male_Announcer", "播报男声"),
+            ("Chinese (Mandarin)_Sweet_Lady", "甜美女声"), ("Chinese (Mandarin)_Southern_Young_Man", "南方小哥"),
+            ("Chinese (Mandarin)_Wise_Women", "阅历姐姐"), ("Chinese (Mandarin)_Gentle_Youth", "温润青年"),
+            ("Chinese (Mandarin)_Warm_Girl", "温暖少女"), ("Chinese (Mandarin)_Kind-hearted_Elder", "花甲奶奶"),
+            ("Chinese (Mandarin)_Cute_Spirit", "憨憨萌兽"), ("Chinese (Mandarin)_Radio_Host", "电台男主播"),
+            ("Chinese (Mandarin)_Lyrical_Voice", "抒情男声"), ("Chinese (Mandarin)_Straightforward_Boy", "率真弟弟"),
+            ("Chinese (Mandarin)_Sincere_Adult", "真诚青年"), ("Chinese (Mandarin)_Gentle_Senior", "温柔学姐"),
+            ("Chinese (Mandarin)_Stubborn_Friend", "嘴硬竹马"), ("Chinese (Mandarin)_Crisp_Girl", "清脆少女"),
+            ("Chinese (Mandarin)_Pure-hearted_Boy", "清澈邻家弟弟"), ("Chinese (Mandarin)_Soft_Girl", "柔和少女"),
+            ("Cantonese_ProfessionalHost（F)", "专业女主持 · 粤语"), ("Cantonese_GentleLady", "温柔女声 · 粤语"),
+            ("Cantonese_ProfessionalHost（M)", "专业男主持 · 粤语"), ("Cantonese_PlayfulMan", "活泼男声 · 粤语"),
+            ("Cantonese_CuteGirl", "可爱女孩 · 粤语"), ("Cantonese_KindWoman", "善良女声 · 粤语"),
+        ),
+    },
+    "xiaomi": {
+        "label": "小米 MiMo",
+        "providers": ("xiaomi",),
+        "model": None,
+        "note": "mimo_default 在中国集群取冰糖、其他集群取 Mia。复刻(voiceclone)/设计(voicedesign) 是别的模型线，不吃这些 id。",
+        "voices": (
+            ("mimo_default", "MiMo 默认"), ("冰糖", "中文女声"), ("茉莉", "中文女声"),
+            ("苏打", "中文男声"), ("白桦", "中文男声"), ("Mia", "英文女声"),
+            ("Chloe", "英文女声"), ("Milo", "英文男声"), ("Dean", "英文男声"),
+        ),
+    },
+    "deepseek": {
+        "label": "DeepSeek 语音",
+        "providers": ("deepseek",),
+        "model": None,
+        "note": "官方文档只有这两个音色，也无模型选择；其他 id 一律预检拒绝，不再静默换成 stella。",
+        "voices": (("stella", "海星 · 女声（默认）"), ("tide", "暗潮 · 男声")),
+    },
+    "qwen-audio-3.1": {
+        "label": "千问 Qwen-Audio-TTS 3.1",
+        "providers": ("qwen-payg",),
+        "model": "qwen-audio-3.1-tts-plus",
+        "note": "3.1 与 3.0 音色不通用；套餐端不含 3.1。",
+        "voices": (
+            ("longanhuan_v3.1", "龙安欢 · 女 · 该族默认"), ("longanlingxin_v3.1", "龙安灵心 · 女 · 知心温暖"),
+            ("longanfengyue_v3.1", "龙安风悦 · 女 · 自然亲切"), ("xunanchuan_v3.1", "许南川 · 男 · 磁性真诚"),
+            ("yuxiaoyun_v3.1", "于小云 · 女 · 元气亲切"), ("qiaoxiaojiao_v3.1", "乔小娇 · 女 · 俏丽可爱"),
+            ("xiaxiaochen_v3.1", "夏小晨 · 女 · 元气明亮"), ("anmingyuan_v3.1", "安明远 · 男 · 清亮自然"),
+            ("wenhuaiqing_v3.1", "温怀清 · 女 · 清亮柔和"), ("anxiaolan_v3.1", "安小岚 · 女 · 清甜纯净"),
+        ),
+    },
+    "qwen-audio-3.0": {
+        "label": "千问 Qwen-Audio-TTS 3.0",
+        "providers": ("qwen-plan",),
+        "model": None,
+        "note": "套餐端默认模型即 3.0-tts-plus（不配模型也能用）；按量端需显式 model=qwen-audio-3.0-tts-plus。",
+        "voices": (
+            ("longanlingxin", "龙安灵心 · 女 · 知心温暖（3.0-tts-plus）"),
+            ("longanlufeng", "龙安鲁风 · 男 · 明亮开朗（3.0-tts-plus）"),
+            ("longanhuan_v3.6", "龙安欢 · 女 · 欢脱元气（3.0-tts-flash，套餐端实测可用）"),
+            ("longanfengyue", "龙安风悦 · 女 · 自然亲切（3.0-tts-flash）"),
+            ("longanyuanfei", "龙安元妃 · 女 · 高傲妃子音（3.0-tts-flash）"),
+            ("longanlingxi", "龙安灵希 · 女 · 可爱甜美（3.0-tts-flash）"),
+            ("longanxiaoxin", "龙安小昕 · 女 · 亲切活泼（3.0-tts-flash）"),
+            ("longjielidou_v3.6", "龙杰力豆 · 男童 · 天真（3.0-tts-flash）"),
+            ("longpaopao_v3.6", "龙泡泡 · 女童 · 软糯（3.0-tts-flash）"),
+            ("longhuohuo_v3.6", "龙火火 · 男童 · 顽皮（3.0-tts-flash）"),
+            ("longchuanshu_v3.6", "龙川叔 · 男 · 川普大叔（3.0-tts-flash）"),
+            ("loongmary", "女 · 温暖英音（仅英文）"),
+            ("loongeva_v3.6", "女 · 高智美音（仅英文）"),
+            ("loongjohn", "男 · 沉稳美音（仅英文）"),
+        ),
+    },
+    "cosyvoice": {
+        "label": "千问 CosyVoice",
+        "providers": ("qwen-payg",),
+        "model": "cosyvoice-v3-flash",
+        "note": "套餐端回答 Model not exist，只在按量端列出。",
+        "voices": (
+            ("longanyang", "龙安洋 · 男 · 阳光大男孩（cosyvoice-v3）"),
+            ("longanhuan", "龙安欢 · 女 · 欢脱元气（cosyvoice-v3）"),
+            ("longanhuan_v3", "龙安欢 V3 · 女 · 支持多方言（cosyvoice-v3-flash）"),
+            ("longxiaochun_v3", "龙小淳 · 女 · 知性积极（cosyvoice-v3-flash）"),
+            ("longshuo_v3", "龙硕 · 男 · 博才干练（cosyvoice-v3-flash）"),
+            ("longshu_v3", "龙书 · 男 · 沉稳青年（cosyvoice-v3-flash）"),
+        ),
+    },
+    "qwen3-tts": {
+        "label": "千问 Qwen3-TTS",
+        "providers": ("qwen-payg",),
+        "model": "qwen3-tts-flash",
+        "note": "与 Qwen-Audio-TTS/CosyVoice 两族音色互不通用（官方：混用报 InvalidParameter / Engine error 411）。",
+        "voices": (
+            ("Cherry", "女 · 阳光亲切"), ("Serena", "女 · 温柔"),
+            ("Ethan", "男 · 标准普通话带北方口音"), ("Chelsie", "女 · 二次元女友"),
+            ("Momo", "女 · 撒娇搞怪"), ("Vivian", "女 · 小暴躁"),
+            ("Moon", "男 · 率性月白"), ("Maia", "女 · 知性温柔"),
+            ("Kai", "男 · 耳畔 SPA"), ("Nofish", "男 · 不翘舌设计师"),
+            ("Bella", "女 · 小萝莉"), ("Jennifer", "女 · 品牌级美语"),
+            ("Ryan", "男 · 戏感张力"), ("Katerina", "女 · 御姐"),
+            ("Aiden", "男 · 美语大男孩"), ("Eldric Sage", "男 · 沧桑智者"),
+            ("Mia", "女 · 温顺乖巧（本族默认，已实测）"), ("Mochi", "男 · 早慧小大人"),
+            ("Bellona", "女 · 洪亮清晰"), ("Vincent", "男 · 沙哑烟嗓"),
+            ("Bunny", "女 · 萌萝莉"), ("Neil", "男 · 新闻主播"),
+            ("Elias", "女 · 学科讲解"), ("Arthur", "男 · 村口旱烟"),
+            ("Nini", "女 · 软糯甜腻"), ("Seren", "女 · 助眠舒缓"),
+            ("Pip", "男 · 童真调皮"), ("Stella", "女 · 少女正义"),
+            ("Bodega", "男 · 西班牙大叔"), ("Sonrisa", "女 · 拉美大姐"),
+            ("Alek", "男 · 俄语冷冽"), ("Dolce", "男 · 意大利大叔"),
+            ("Sohee", "女 · 韩语欧尼"), ("Ono Anna", "女 · 日语青梅"),
+            ("Lenn", "男 · 德语青年"), ("Emilien", "男 · 法语大哥哥"),
+            ("Andre", "男 · 磁性自然"), ("Radio Gol", "男 · 足球解说"),
+            ("Jada", "女 · 上海话"), ("Dylan", "男 · 北京话"),
+            ("Li", "男 · 南京话"), ("Marcus", "男 · 陕西话"),
+            ("Roy", "男 · 闽南语"), ("Peter", "男 · 天津话"),
+            ("Sunny", "女 · 四川话"), ("Eric", "男 · 成都话"),
+            ("Rocky", "男 · 粤语"), ("Kiki", "女 · 粤语"),
+        ),
+    },
+}
+
+VOICE_OWNERS = {}
+for _fam, _spec in VOICE_FAMILIES.items():
+    for _vid, _name in _spec["voices"]:
+        VOICE_OWNERS.setdefault(_vid, []).append(_fam)
+VOICE_OWNERS = {vid: tuple(fams) for vid, fams in VOICE_OWNERS.items()}
+DEEPSEEK_VOICES = tuple(vid for vid, _ in VOICE_FAMILIES["deepseek"]["voices"])
+
+
+def voice_families(voice):
+    """Families listing this exact id; () for anything unlisted (clone/custom)."""
+    return VOICE_OWNERS.get(voice, ())
+
+
+def voice_owner_text(families):
+    return "、".join(
+        f"{VOICE_FAMILIES[f]['label']}（provider={'/'.join(VOICE_FAMILIES[f]['providers'])}）"
+        for f in families)
+
+
+def voice_foreign_check(voice, provider):
+    """Refuse a voice that verbatim belongs to another brand, before sending anything."""
+    families = voice_families(voice)
+    if not families or any(provider in VOICE_FAMILIES[f]["providers"] for f in families):
+        return
+    raise TargetError(f"voice '{voice}' 是 {voice_owner_text(families)} 的音色，不是 {provider} 的；"
+                      "省略 provider 时服务端会按音色目录自动选品牌，或先用 list_voices 查本家音色",
+                      provider=provider, code="bad_request")
+
+
+def qwen_voice_family(model):
+    name = (model or "").lower()
+    if "qwen3-tts" in name:
+        return "qwen3-tts"
+    if "cosyvoice" in name:
+        return "cosyvoice"
+    if "3.1" in name:
+        return "qwen-audio-3.1"
+    return "qwen-audio-3.0"
+
+
+def qwen_voice_check(voice, model, provider):
+    """A known voice sent to the wrong family used to answer 411 without a reason."""
+    families = voice_families(voice)
+    if not families:
+        return
+    fam = qwen_voice_family(model)
+    if fam in families:
+        return
+    fix = next((f for f in families if provider in VOICE_FAMILIES[f]["providers"]), None)
+    if fix:
+        hint = (f"这家可播：加 model={VOICE_FAMILIES[fix]['model'] or DEFAULT_MODELS['synthesize'][provider]}"
+                f"（{VOICE_FAMILIES[fix]['label']}）")
+    else:
+        hint = f"它属于 {voice_owner_text(families)}"
+    raise TargetError(f"voice '{voice}' 不属于 {model} 所在的 {VOICE_FAMILIES[fam]['label']}；"
+                      f"{hint}。各族音色不通用，混用只会得到 Engine error 411；list_voices 可查本族音色",
+                      provider=provider, model=model, code="bad_request")
+
+
+def voice_route(args):
+    """Resolve a bare voice to the single brand that owns it; ambiguity is refused.
+
+    This is the fix for "I said 冰糖 and it still used MiniMax": the chain default
+    chose the brand while the voice chose nothing. A voice the catalogue knows is
+    authoritative when it maps to exactly one family; unknown ids (clones, custom
+    voices) keep the old behaviour and go to the chain default untouched.
+    """
+    voice = args.get("voice")
+    if not isinstance(voice, str) or not voice.strip() or args.get("provider"):
+        return args, None
+    families = voice_families(voice)
+    if not families:
+        return args, None
+    if len(families) > 1:
+        raise TargetError(f"voice '{voice}' 同时属于 {voice_owner_text(families)}，"
+                          "请连同 provider 一起传；list_voices 可查各家差异", code="bad_request")
+    spec = VOICE_FAMILIES[families[0]]
+    available = [p for p in chain_for("synthesize")
+                 if p in DISPATCH["synthesize"] and has(PROVIDER_KEY[p])]
+    provider = next((p for p in available if p in spec["providers"]), None)
+    if provider is None:
+        # Owner unusable right now (no credentials / disabled): fall through so the
+        # brand that does run explains which brand owns this voice.
+        return args, None
+    routed = dict(args)
+    routed["provider"] = provider
+    model = None
+    if spec["model"] and not routed.get("model"):
+        model = spec["model"]
+        routed["model"] = model
+    return routed, {"by": "voice", "voice": voice, "provider": provider, "model": model}
+
+
 # ---------------------------------------------------------------- provider calls: synthesize
 
 
 def tts_minimax(args: dict, provider: str) -> dict:
     text = args.get("text", "")
     voice = args.get("voice") or provider_voice(provider, "male-qn-qingse")
-    # MINIMAX_VOICES is a UI convenience list, not a whitelist: MiniMax also serves
-    # cloned and designed voice ids. Rewriting anything unlisted to a default timbre
-    # made the page promise one voice and deliver another, so send it as given.
+    # The catalogue routes and answers; it is not a MiniMax whitelist: cloned and
+    # designed ids are legitimate and go out verbatim. Only a voice that verbatim
+    # belongs to another brand's table is refused here, before anything is sent.
+    voice_foreign_check(voice, provider)
     used = voice
     fmt = args.get("format", "mp3")
     if fmt not in ("mp3", "pcm", "flac", "wav"):
@@ -699,7 +935,9 @@ def tts_xiaomi(args: dict) -> dict:
         audio["voice"] = mimo_voice_reference(args)
         opening = "用自然、清晰的语气朗读下面这句话。"
     else:
-        audio["voice"] = args.get("voice") or provider_voice("xiaomi", "mimo_default")
+        voice = args.get("voice") or provider_voice("xiaomi", "mimo_default")
+        voice_foreign_check(voice, "xiaomi")
+        audio["voice"] = voice
         opening = "用自然、清晰的语气朗读下面这句话。"
     payload = {
         "model": model,
@@ -725,15 +963,33 @@ def tts_xiaomi(args: dict) -> dict:
 def tts_deepseek(args: dict) -> dict:
     text = args.get("text", "")
     voice = args.get("voice") or provider_voice("deepseek", "stella")
-    used = voice if voice in ("stella", "tide") else "stella"
-    payload = {"text": text, "voice_id": used, "format": "wav", "filter_markdown": True}
+    # The official surface is exactly two voices (docs: /v1/tools/tts voice_id enum
+    # stella|tide). An unknown id used to be silently rewritten to stella: the
+    # caller asked for one timbre and got another without a word. Refuse instead.
+    if voice not in DEEPSEEK_VOICES:
+        owners = voice_families(voice)
+        extra = (f"（'{voice}' 是 {voice_owner_text(owners)} 的音色，要它请换 provider）"
+                 if owners else "（若这是设置页里给 DeepSeek 配的默认音色，请把它改回 stella 或 tide）")
+        raise TargetError("DeepSeek 官方只有两个音色：stella（女声）/ tide（男声），收到 '"
+                          + str(voice) + "'。" + extra + "完整对照用 list_voices 查。",
+                          provider="deepseek", code="bad_request")
+    # Guide cap: at most 10,000 billed chars and Han counts as 2. The generic
+    # 10,000-character gate in t_synthesize misses this for Chinese text (9,000
+    # Han = 18,000 billed) and the vendor answers 400 only after the round trip.
+    billed = instruct_weight(text)
+    if billed > DEEPSEEK_TTS_MAX_BILLED:
+        raise TargetError(f"text is {billed} billed chars（汉字按 2 计）; DeepSeek TTS allows at most "
+                          f"{DEEPSEEK_TTS_MAX_BILLED}, split it first", provider="deepseek", code="bad_request")
+    payload = {"text": text, "voice_id": voice, "format": "wav", "filter_markdown": True}
+    body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    # 64 KiB body cap cannot be reached while the billed cap holds (worst case one
+    # billed char is four UTF-8 bytes), so no separate gate is needed here.
     audio = http_bytes(base_for("deepseek", DEEPSEEK_BASE) + "/v1/tools/tts", provider="deepseek",
                        headers={"Content-Type": "application/json"},
-                       body=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                       body=body_bytes,
                        bearer=key(KEY_DEEPSEEK))
     dest = save_bytes(audio, "tts", "wav")
-    return {"audio_path": str(dest), "bytes": len(audio), "voice_used": used,
-            "voice_overridden": used != (voice or used)}
+    return {"audio_path": str(dest), "bytes": len(audio), "voice_used": voice}
 
 
 # Two Qwen speech families answer on two different routes, and the wrong one
@@ -809,7 +1065,9 @@ def tts_qwen(args: dict, provider: str) -> dict:
     route = qwen_tts_route(model)
     reject_plan_gap(provider, model, "语音合成")
     expressive = route.endswith("SpeechSynthesizer")  # Qwen-Audio-TTS and CosyVoice
-    audio_input = {"text": text, "voice": args.get("voice") or provider_voice(provider, qwen_tts_default_voice(model))}
+    voice = args.get("voice") or provider_voice(provider, qwen_tts_default_voice(model))
+    qwen_voice_check(voice, model, provider)
+    audio_input = {"text": text, "voice": voice}
     ignored: list[str] = []
 
     # SSML changes what is heard. Sending <speak> without the flag makes the service
@@ -1232,6 +1490,8 @@ MINIMAX_IMAGE_PER_SHOT = {("MiniMax-H3-Image", "1K"): 0.143, ("MiniMax-H3-Image"
                           ("MiniMax-H3-Image-Highspeed", "4K"): 3.71}
 MINIMAX_TTS_PER_CHAR = {"speech-2.8-hd": 0.00035, "speech-2.6-hd": 0.00035, "speech-02-hd": 0.00035,
                         "speech-2.8-turbo": 0.0002, "speech-2.6-turbo": 0.0002, "speech-02-turbo": 0.0002}
+DEEPSEEK_TTS_PER_BILLED_CHAR = 1.5 / 10000.0  # 刊例 3 元/万计费字符，限时 5 折
+DEEPSEEK_TTS_MAX_BILLED = 10000
 DEEPSEEK_ASR_PER_SECOND = 0.78 / 3600.0
 # MiMo TTS/ASR is billed "free for a limited time" per Xiaomi's own doc; if that ends,
 # put a price in budget.prices_cny instead of editing code.
@@ -1326,8 +1586,10 @@ def estimate_cost(capability: str, provider: str, model: str, args: dict) -> flo
         known = MINIMAX_VIDEO_PER_SECOND.get((model, str(args.get("resolution") or "768P")))
         return (known if known is not None else UNKNOWN_COST["video_per_second"]) * max(1, seconds)
     if capability == "synthesize":
-        chars = max(1, len(str(args.get("text") or "")))
-        return MINIMAX_TTS_PER_CHAR.get(model, UNKNOWN_COST["tts_per_char"]) * chars
+        text = str(args.get("text") or "")
+        if provider == "deepseek":
+            return DEEPSEEK_TTS_PER_BILLED_CHAR * max(1, instruct_weight(text))
+        return MINIMAX_TTS_PER_CHAR.get(model, UNKNOWN_COST["tts_per_char"]) * max(1, len(text))
     if capability == "transcribe":
         rate = DEEPSEEK_ASR_PER_SECOND if provider == "deepseek" else UNKNOWN_COST["asr_per_second"]
         return rate * media_seconds(args.get("audio_path"))
@@ -1397,6 +1659,12 @@ class TargetError(Exception):
 
 
 def call_chain(capability: str, args: dict) -> dict:
+    voice_note = None
+    if capability == "synthesize":
+        # "用冰糖读" should work without the agent also knowing which brand owns
+        # 冰糖: a catalogued voice resolves to its single brand before the chain
+        # ever gets a vote.
+        args, voice_note = voice_route(args)
     explicit = args.get("provider")
     model = args.get("model")
     if explicit is not None and (not isinstance(explicit, str) or not explicit.strip()):
@@ -1449,6 +1717,8 @@ def call_chain(capability: str, args: dict) -> dict:
     if cost > 0:
         result["cost_estimate_cny"] = round(cost, 4)
         result["budget_used_today_cny"] = spent
+    if voice_note:
+        result["voice_routed"] = voice_note
     return result
 
 
@@ -1671,12 +1941,12 @@ TOOLS = [
     },
     {
         "name": "synthesize",
-        "description": "Turn text into speech and save a local audio file. One selected provider/model is called; errors do not trigger fallback. Voice IDs are provider-specific.",
+        "description": "Turn text into speech and save a local audio file. One selected provider/model is called; errors do not trigger fallback. Voice IDs are provider-specific: list_voices returns every documented id per brand, and passing only a voice lets the server pick its brand automatically.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "text": {"type": "string", "description": "Text to speak, at most 10000 characters."},
-                "voice": {"type": "string", "description": "Provider voice id (MiniMax ids like female-shaonv; Xiaomi's mimo_default; Qwen's Mia). Omitted = provider default."},
+                "voice": {"type": "string", "description": "Provider voice id, verbatim from list_voices (xiaomi 冰糖/茉莉/苏打/白桦/Mia/Chloe/Milo/Dean; deepseek stella 女/tide 男; MiniMax and Qwen have many more). Ids do NOT cross brands, and Qwen ids are per model family. Pass provider together with it, or omit provider: the server routes a catalogued voice to its single brand, refuses ids owned by several brands (candidates named), and refuses a known voice at the wrong home."},
                 "instruction": {"type": "string", "description": "Qwen-Audio-TTS and CosyVoice only: natural-language control over language, emotion or pace, e.g. 请用河南话表达。 CosyVoice counts CJK ideographs as 2 characters and caps the result at 100. Rejected on the Qwen3-TTS family, which has no instruct support."},
                                 "language_hints": {"type": "array", "items": {"type": "string"}, "description": "Qwen-Audio-TTS and CosyVoice only: target language for reading numbers, abbreviations and symbols (zh/en/fr/de/ja/ko/ru/pt/th/id/vi/es/it/ms/fil/ar, plus other for qwen-audio-3.1-tts-flash). Pass exactly one value: the vendor processes only the first array element."},
                 "hot_fix": {"type": "object", "description": "Qwen-Audio-TTS and CosyVoice only: per-word pronunciation and text replacement applied before synthesis, e.g. {\"pronunciation\": [\"...\"] } shaped as {\"pronunciation\": [{\"天气\": \"tian1 qi4\"}], \"replace\": [{\"今天\": \"金天\"}]}. Use it to fix proper nouns."},
@@ -1794,6 +2064,45 @@ TOOLS.append({
         "additionalProperties": False,
     },
 })
+
+TOOLS.append({
+    "name": "list_voices",
+    "description": ("Free offline lookup of every provider's documented system voice ids. "
+                    "Ids must be passed verbatim and do not cross brands; Qwen ids are bound to a "
+                    "model family. Call it before synthesize when the user names a voice "
+                    "(用冰糖 / 男声 / tide ...). Cloned or designed voices are absent by design: "
+                    "MiniMax clones cost 9.9 CNY per unlock and are not wired; Qwen customs come "
+                    "from voice_manage list."),
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "provider": {"type": "string", "enum": list(PROVIDER_KEY),
+                         "description": "Only families this endpoint serves."},
+            "query": {"type": "string",
+                      "description": "Substring over voice id and display name, e.g. 男、girl、v3.1."},
+        },
+        "required": [],
+        "additionalProperties": False,
+    },
+})
+
+
+def t_list_voices(args: dict) -> dict:
+    provider = args.get("provider")
+    if provider is not None and (not isinstance(provider, str) or provider not in PROVIDER_KEY):
+        raise TargetError("provider 需是已登记的供应商之一", code="bad_request")
+    query = (args.get("query") or "").strip().lower()
+    families = []
+    for fam, spec in VOICE_FAMILIES.items():
+        if provider and provider not in spec["providers"]:
+            continue
+        voices = [{"id": v, "name": n} for v, n in spec["voices"]
+                  if not query or query in v.lower() or query in n.lower()]
+        families.append({"family": fam, "label": spec["label"], "providers": list(spec["providers"]),
+                         "model_hint": spec["model"], "voices": voices, "note": spec["note"]})
+    return {"families": families, "total": sum(len(f["voices"]) for f in families),
+            "note": "synthesize 只传 voice 时按本目录自动选品牌；品牌不唯一会报错并列出候选。"
+                    "自定义音色（Qwen voice_manage 创建）不在表内，直接原样传即可。"}
 
 
 def voice_request(provider: str, body: dict, target_model: str = "") -> dict:
@@ -1937,6 +2246,7 @@ TOOL_CAPABILITY = {
     "job_status": "generate_video",
     "list_models": None,
     "voice_manage": None,
+    "list_voices": None,
 }
 
 HANDLERS = {
@@ -1948,6 +2258,7 @@ HANDLERS = {
     "job_status": t_job_status,
     "list_models": t_list_models,
     "voice_manage": t_voice_manage,
+    "list_voices": t_list_voices,
 }
 
 for tool in TOOLS:
@@ -1968,7 +2279,8 @@ INSTRUCTIONS = (
     "Each media call selects one provider and model, using the first available configured target by default. "
     "Failures are returned without automatic retries or fallback; an agent may decide whether to retry. "
     "Generated files are saved locally. Settings control provider order, models, voices and endpoints. "
-    "list_models reads each provider\u0027s catalogue for free so newly released models can be added."
+    "list_models reads each provider\u0027s catalogue for free so newly released models can be added. "
+    "list_voices reads the bundled voice catalogue for free; synthesize can route a bare voice id to its brand."
 )
 
 
